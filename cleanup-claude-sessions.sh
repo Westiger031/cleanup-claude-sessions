@@ -12,29 +12,57 @@ NC='\033[0m'
 
 CLAUDE_BIN="${CLAUDE_BIN:-claude}"
 
-DRY_RUN=false
-if [[ "${1:-}" == "--dry-run" ]]; then
-    DRY_RUN=true
-    echo -e "${YELLOW}[DRY RUN] Preview only — no processes will be killed${NC}"
+usage() {
+    echo "Usage: $(basename "$0") [--dry-run | --help]"
     echo
-fi
+    echo "Kill orphaned Claude Code session processes to free RAM."
+    echo "Only kills processes with no attached terminal (TTY = '??' or '?')."
+    echo "Active terminal sessions are preserved."
+    echo
+    echo "Options:"
+    echo "  --dry-run  Preview what would be killed without actually killing"
+    echo "  --help     Show this help message"
+    exit 0
+}
+
+DRY_RUN=false
+case "${1:-}" in
+    --dry-run)
+        DRY_RUN=true
+        echo -e "${YELLOW}[DRY RUN] Preview only — no processes will be killed${NC}"
+        echo
+        ;;
+    --help|-h)
+        usage
+        ;;
+    "")
+        ;;
+    *)
+        echo "Unknown option: $1"
+        usage
+        ;;
+esac
 
 echo "========================================="
 echo " Claude Code Session Cleanup"
 echo "========================================="
 echo
 
-# Resolve claude binary path
-CLAUDE_PATH=$(which "$CLAUDE_BIN" 2>/dev/null || echo "$CLAUDE_BIN")
+# Match Claude Code processes by process name (comm field), not full command line.
+# This avoids false positives from unrelated processes that have "claude" in their
+# arguments (e.g., chroma-mcp with --data-dir ~/.claude-mem/...).
+# claude-mem is a plugin-specific daemon (optional, from the claude-mem plugin).
+CLAUDE_COMM_GREP='[c]laude$|[c]laude-mem'
 
-# Stats before cleanup
-BEFORE_COUNT=$(ps aux | grep -E "[c]laude" | grep -v "cleanup-claude" | wc -l | tr -d ' ')
-BEFORE_RAM=$(ps aux | grep -E "[c]laude" | grep -v "cleanup-claude" | awk '{sum += $6} END {printf "%.0f", sum/1024}')
+# Stats before cleanup (uses comm field to avoid false positives)
+BEFORE_COUNT=$(ps -eo comm | grep -cE "$CLAUDE_COMM_GREP" || echo 0)
+BEFORE_RAM=$(ps -eo rss,comm | awk '/claude$|claude-mem/ {sum += $1} END {printf "%.0f", sum/1024}')
 
 echo -e "Before: ${RED}${BEFORE_COUNT} processes${NC}, using ${RED}${BEFORE_RAM} MB${NC} RAM"
 echo
 
-# Collect PIDs — only kill orphans (TTY = ??), preserve active sessions
+# Collect PIDs — only kill orphans (no TTY), preserve active sessions.
+# On macOS, no-TTY shows as "??". On Linux, it shows as "?".
 PIDS_TO_KILL=()
 PIDS_TO_SKIP=()
 
@@ -46,15 +74,16 @@ while IFS= read -r line; do
     # Skip self
     [[ "$pid" == "$$" ]] && continue
 
-    # Has TTY = active session, keep it
-    if [[ "$tty_val" != "??" ]]; then
+    # Has TTY = active session, keep it.
+    # No-TTY is "??" on macOS, "?" on Linux.
+    if [[ "$tty_val" != "??" && "$tty_val" != "?" ]]; then
         PIDS_TO_SKIP+=("$pid ($tty_val)")
         continue
     fi
 
-    # TTY ?? = orphan, mark for cleanup
+    # No TTY = orphan, mark for cleanup
     PIDS_TO_KILL+=("$pid")
-done < <(ps -eo pid,tty,command | grep -E "claude|claude-mem" | grep -v grep | grep -v "cleanup-claude" | awk '{print $1, $2}')
+done < <(ps -eo pid,tty,comm | grep -E "$CLAUDE_COMM_GREP" | awk '{print $1, $2}')
 
 # Find child processes (node workers, etc.)
 # Uses ps instead of pgrep for broader compatibility
@@ -117,9 +146,10 @@ done
 
 # Stats after cleanup
 sleep 1
-AFTER_COUNT=$(ps aux | grep -E "[c]laude" | grep -v "cleanup-claude" | wc -l | tr -d ' ')
-AFTER_RAM=$(ps aux | grep -E "[c]laude" | grep -v "cleanup-claude" | awk '{sum += $6} END {printf "%.0f", sum/1024}')
+AFTER_COUNT=$(ps -eo comm | grep -cE "$CLAUDE_COMM_GREP" || echo 0)
+AFTER_RAM=$(ps -eo rss,comm | awk '/claude$|claude-mem/ {sum += $1} END {printf "%.0f", sum/1024}')
 FREED=$((BEFORE_RAM - AFTER_RAM))
+[[ $FREED -lt 0 ]] && FREED=0
 
 echo
 echo "========================================="

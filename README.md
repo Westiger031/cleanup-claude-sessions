@@ -8,10 +8,10 @@ Claude Code spawns subagent processes (`Agent` tool calls, MCP servers, etc.) th
 
 ## How it works
 
-1. Lists all `claude` and `claude-mem` processes
+1. Lists all `claude` and `claude-mem` processes (`claude-mem` is a plugin-specific process; it may not be present on your system)
 2. Checks each process's TTY to tell active sessions from orphans:
    - **Has TTY** (e.g. `ttys001`) → active terminal session → **keep**
-   - **TTY is `??`** → no terminal attached, orphaned → **kill**
+   - **No TTY** (`??` on macOS, `?` on Linux) → no terminal attached, orphaned → **kill**
 3. Finds child processes (node workers, etc.) of orphans via `ps -eo pid,ppid`
 4. Sends `SIGTERM`, waits 3 seconds, then `SIGKILL` for stragglers
 5. Reports how much RAM was freed
@@ -27,7 +27,8 @@ Claude Code spawns subagent processes (`Agent` tool calls, MCP servers, etc.) th
 git clone https://github.com/Westiger031/cleanup-claude-sessions.git
 cd cleanup-claude-sessions
 
-# Copy the script somewhere in your PATH
+# Copy the script somewhere in your PATH (create ~/scripts/ if needed)
+mkdir -p ~/scripts
 cp cleanup-claude-sessions.sh ~/scripts/
 chmod +x ~/scripts/cleanup-claude-sessions.sh
 ```
@@ -46,6 +47,9 @@ Then say "cleanup sessions", "free RAM", or "kill old sessions" to trigger it.
 ## Usage
 
 ```bash
+# Show help
+./cleanup-claude-sessions.sh --help
+
 # Preview — see what would be killed, without killing anything
 ./cleanup-claude-sessions.sh --dry-run
 
@@ -80,14 +84,14 @@ Sending SIGTERM...
 | TTY value | Meaning | Action |
 |-----------|---------|--------|
 | `ttys000`, `ttys001`, ... | Attached to a terminal | **Keep** |
-| `??` | No terminal attached | **Kill** |
+| `??` (macOS) or `?` (Linux) | No terminal attached | **Kill** |
 
 Claude Code runs in a terminal. If a process has no TTY, its parent session was closed but the process wasn't cleaned up.
 
 ## Compatibility
 
 - macOS (tested)
-- Linux (should work — uses POSIX `ps`, no `pgrep` dependency)
+- Linux (tested — handles `?` vs `??` TTY difference)
 - Requires: `bash`, `ps`, `awk`, `kill`
 
 ## License

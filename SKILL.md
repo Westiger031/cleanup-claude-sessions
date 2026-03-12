@@ -26,28 +26,35 @@ To save tokens (~80K per skill invocation), suggest the user run the script in t
 
 ```bash
 echo "=== Before ==="
-ps aux | grep -E "[c]laude" | grep -v "cleanup-claude" | wc -l | xargs -I{} echo "Processes: {}"
-ps aux | grep -E "[c]laude" | grep -v "cleanup-claude" | awk '{sum += $6} END {printf "RAM: %.0f MB\n", sum/1024}'
+# Use comm (process name) to avoid matching unrelated processes with "claude" in args
+ps -eo comm | grep -cE '[c]laude$|[c]laude-mem' | xargs -I{} echo "Processes: {}"
+ps -eo rss,comm | awk '/claude$|claude-mem/ {sum += $1} END {printf "RAM: %.0f MB\n", sum/1024}'
 ```
 
 ### Step 2: Identify active vs orphan processes
 
-**Rule: Only kill orphans (TTY = `??`). Never kill active terminal sessions.**
+**Rule: Only kill orphans (no TTY). Never kill active terminal sessions.**
+
+On macOS, no-TTY shows as `??`. On Linux, it shows as `?`.
 
 ```bash
 echo "=== Active sessions (keep) ==="
-ps -eo pid,tty,rss,comm | grep claude | grep -v grep | grep -v "??" | awk '{printf "PID %s | TTY %s | %dMB\n", $1, $2, $3/1024}'
+ps -eo pid,tty,rss,comm | awk '$4 ~ /^claude$|^claude-mem$/ && $2 != "??" && $2 != "?" {printf "PID %s | TTY %s | %dMB\n", $1, $2, $3/1024}'
 echo ""
 echo "=== Orphan processes (will clean) ==="
-ps -eo pid,tty,rss,comm | grep claude | grep -v grep | grep "??" | awk '{printf "PID %s | %dMB\n", $1, $3/1024}'
+ps -eo pid,tty,rss,comm | awk '$4 ~ /^claude$|^claude-mem$/ && ($2 == "??" || $2 == "?") {printf "PID %s | %dMB\n", $1, $3/1024}'
 ```
 
 ### Step 3: Kill orphan processes
 
+Note: `grep .` before `xargs` prevents xargs from running on empty input (macOS xargs lacks `-r`).
+Also: `claude-mem` is a plugin-specific process (from claude-mem plugin); it's optional and may not be present.
+
 ```bash
-ps -eo pid,tty,comm | grep claude | grep -v grep | grep "??" | awk '{print $1}' | xargs kill -TERM 2>/dev/null
+# grep . prevents xargs from running on empty input (macOS xargs lacks -r)
+ps -eo pid,tty,comm | awk '$3 ~ /^claude$|^claude-mem$/ && ($2 == "??" || $2 == "?") {print $1}' | grep . | xargs kill -TERM 2>/dev/null
 sleep 3
-ps -eo pid,tty,comm | grep claude | grep -v grep | grep "??" | awk '{print $1}' | xargs kill -9 2>/dev/null
+ps -eo pid,tty,comm | awk '$3 ~ /^claude$|^claude-mem$/ && ($2 == "??" || $2 == "?") {print $1}' | grep . | xargs kill -9 2>/dev/null
 ```
 
 ### Step 4: Show results
